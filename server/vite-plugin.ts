@@ -2,7 +2,7 @@ import { relative } from "node:path";
 import type { Plugin, ViteDevServer } from "vite";
 import { themeToCss } from "../src/lib/taste-theme.ts";
 import { onAppendOf } from "./events.ts";
-import { labPaths, readLabConfig, tailwindSource } from "./lab-dir.ts";
+import { labPaths, readLabConfig, tailwindSources } from "./lab-dir.ts";
 import { fromLoopbackOf, lanSettingsOf } from "./lan-gate.ts";
 import { createTasteMiddleware } from "./taste-log.ts";
 import { loadTheme } from "./theme-file.ts";
@@ -29,7 +29,8 @@ const inside = (dir: string, file: string) => {
  * Serves one `.taste-lab` data dir.
  * - `/api/taste` reads and appends `<dataDir>/taste.jsonl` (dev and preview).
  * - `virtual:taste-lab/config` exposes config.json (the app name).
- * - Adds `@source "<dataDir>"` to the lab stylesheet so Tailwind scans the data dir.
+ * - Adds `@source` rules for the data dir and each round and library folder, so
+ *   Tailwind scans them even when the app gitignores them.
  * - `virtual:taste-lab/theme.css` resets prototype scopes to shadcn stock plus
  *   accepted `<dataDir>/theme.css` values. It never targets page chrome. Explicit
  *   light/dark scopes support either canvas mode in either lab mode. Round
@@ -65,7 +66,7 @@ export function tasteLab(opts: { dataDir: string; css: string }): Plugin {
       filter: { id: /\.css(?:\?.*)?$/ },
       handler(code, id) {
         if (id.split("?")[0] !== css) return;
-        return `${code}\n${tailwindSource(dataDir)}\n`;
+        return `${code}\n${tailwindSources(dataDir)}\n`;
       },
     },
     configureServer(server) {

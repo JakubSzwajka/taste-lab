@@ -1,5 +1,5 @@
 // The data dir contract, shared by the Vite plugin and the CLI. Node only.
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import {
   basename,
   dirname,
@@ -82,6 +82,27 @@ export function tailwindSource(dir: string): string {
   if (reason) throw new Error(`${dir} ${reason}. Tailwind cannot scan it.`);
   const q = dir.includes('"') ? "'" : '"';
   return `@source ${q}${dir}${q};`;
+}
+
+/**
+ * The `@source` rules for a data dir: the dir, then each folder in `rounds/` and `library/`.
+ * Tailwind skips gitignored files under a scanned dir, and apps often ignore their
+ * local rounds. A rule whose base is the ignored folder itself still scans it.
+ * Folders whose path Tailwind cannot carry are left to the data dir rule.
+ */
+export function tailwindSources(dataDir: string): string {
+  const rules = [tailwindSource(dataDir)];
+  for (const group of ["rounds", "library"]) {
+    const parent = join(dataDir, group);
+    if (!existsSync(parent)) continue;
+    const folders = readdirSync(parent, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+      .map((entry) => join(parent, entry.name))
+      .filter((dir) => unsafeDirReason(dir) === null)
+      .sort();
+    for (const dir of folders) rules.push(tailwindSource(dir));
+  }
+  return rules.join("\n");
 }
 
 /** The lab's own folder (this file sits in `<lab>/server/`). */

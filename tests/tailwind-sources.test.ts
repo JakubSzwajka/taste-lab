@@ -5,8 +5,11 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compile } from "tailwindcss";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { initDataDir } from "../cli/init";
+import { serve } from "../cli/serve";
 import { tailwindSource, tailwindSources } from "../server/lab-dir";
+import { freePort } from "./free-port";
 
 type Source = { base: string; pattern: string; negated: boolean };
 type OxideScanner = new (opts: { sources: Source[] }) => { scan(): string[] };
@@ -89,4 +92,30 @@ describe("tailwind sources of a data dir", () => {
     mkdirSync(join(dataDir, "rounds", "draft*"));
     expect(tailwindSources(dataDir)).not.toContain("draft*");
   });
+});
+
+describe("tailwind sources on a running lab", () => {
+  it("scans a new gitignored round without a restart", async () => {
+    const lab = join(repo, "app", ".taste-lab");
+    initDataDir(lab);
+    write(join(repo, ".gitignore"), "/app/.taste-lab/rounds/\n");
+    const before = process.env.TASTE_LAB_DIR;
+    const { server, url } = await serve(lab, await freePort());
+    const css = async () => (await fetch(`${url}src/index.css?direct`)).text();
+    try {
+      expect(await css()).not.toContain("14.5px");
+      write(
+        join(lab, "rounds", "round-003", "a.tsx"),
+        'export default () => <p className="text-[14.5px]" />;\n',
+      );
+      await vi.waitFor(async () => expect(await css()).toContain("14.5px"), {
+        timeout: 10_000,
+        interval: 200,
+      });
+    } finally {
+      await server.close();
+      if (before === undefined) delete process.env.TASTE_LAB_DIR;
+      else process.env.TASTE_LAB_DIR = before;
+    }
+  }, 30_000);
 });

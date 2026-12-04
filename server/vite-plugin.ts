@@ -1,3 +1,4 @@
+import { statSync, utimesSync } from "node:fs";
 import { relative } from "node:path";
 import type { Plugin, ViteDevServer } from "vite";
 import { themeToCss } from "../src/lib/taste-theme.ts";
@@ -38,13 +39,16 @@ const inside = (dir: string, file: string) => {
  * - `virtual:taste-lab/theme` exposes stock and theme tokens to the Theme page.
  * - Watches the data dir. A new file there regenerates the stylesheet: Tailwind
  *   only re-scans when the CSS module is transformed again, and nothing else
- *   invalidates it for a file it has never seen. theme.css is handled on its own:
+ *   invalidates it for a file it has never seen. A new round or library folder also
+ *   bumps the stylesheet's mtime: Tailwind keeps its compiler, and so its `@source`
+ *   list, until a CSS dependency changes. theme.css is handled on its own:
  *   add, edit or delete reloads its stylesheet and pushes the new tokens to open tabs.
  * Must come before `tailwindcss()` in the plugin list.
  */
 export function tasteLab(opts: { dataDir: string; css: string }): Plugin {
   const { dataDir, css } = opts;
   const log = labPaths(dataDir).log;
+  let sources = "";
   return {
     name: "taste-lab",
     enforce: "pre",
@@ -66,7 +70,8 @@ export function tasteLab(opts: { dataDir: string; css: string }): Plugin {
       filter: { id: /\.css(?:\?.*)?$/ },
       handler(code, id) {
         if (id.split("?")[0] !== css) return;
-        return `${code}\n${tailwindSources(dataDir)}\n`;
+        sources = tailwindSources(dataDir);
+        return `${code}\n${sources}\n`;
       },
     },
     configureServer(server) {
@@ -84,7 +89,10 @@ export function tasteLab(opts: { dataDir: string; css: string }): Plugin {
       const themeFile = labPaths(dataDir).theme;
       server.watcher.on("add", (file) => {
         if (file === themeFile) void reloadTheme(server, css, dataDir);
-        else if (inside(dataDir, file)) void reloadCss(server, css);
+        else if (inside(dataDir, file)) {
+          if (tailwindSources(dataDir) !== sources) bumpMtime(css);
+          void reloadCss(server, css);
+        }
       });
       for (const event of ["change", "unlink"] as const) {
         server.watcher.on(event, (file) => {
@@ -96,6 +104,12 @@ export function tasteLab(opts: { dataDir: string; css: string }): Plugin {
       server.middlewares.use(createTasteMiddleware(log));
     },
   };
+}
+
+/** Later than the last stat, even within the same millisecond. */
+function bumpMtime(file: string) {
+  const time = new Date(Math.max(Date.now(), statSync(file).mtimeMs + 1));
+  utimesSync(file, time, time);
 }
 
 async function reloadCss(server: ViteDevServer, css: string) {

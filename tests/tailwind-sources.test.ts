@@ -95,27 +95,70 @@ describe("tailwind sources of a data dir", () => {
 });
 
 describe("tailwind sources on a running lab", () => {
-  it("scans a new gitignored round without a restart", async () => {
-    const lab = join(repo, "app", ".taste-lab");
+  let lab: string;
+  const env = { ...process.env };
+
+  beforeEach(() => {
+    lab = join(repo, "app", ".taste-lab");
     initDataDir(lab);
     write(join(repo, ".gitignore"), "/app/.taste-lab/rounds/\n");
-    const before = process.env.TASTE_LAB_DIR;
+    write(
+      join(lab, "rounds", "round-001", "a.tsx"),
+      'export default () => <p className="text-[11.5px]" />;\n',
+    );
+  });
+
+  const restoreEnv = () => {
+    for (const key of ["TASTE_LAB_DIR", "TMPDIR"]) {
+      if (env[key] === undefined) delete process.env[key];
+      else process.env[key] = env[key];
+    }
+  };
+  afterEach(restoreEnv);
+
+  const start = async () => {
     const { server, url } = await serve(lab, await freePort());
     const css = async () => (await fetch(`${url}src/index.css?direct`)).text();
+    return { server, css };
+  };
+  const addRound = () =>
+    write(
+      join(lab, "rounds", "round-003", "a.tsx"),
+      'export default () => <p className="text-[14.5px]" />;\n',
+    );
+
+  it("scans a new gitignored round without a restart", async () => {
+    const { server, css } = await start();
     try {
       expect(await css()).not.toContain("14.5px");
-      write(
-        join(lab, "rounds", "round-003", "a.tsx"),
-        'export default () => <p className="text-[14.5px]" />;\n',
-      );
+      addRound();
       await vi.waitFor(async () => expect(await css()).toContain("14.5px"), {
         timeout: 10_000,
         interval: 200,
       });
     } finally {
       await server.close();
-      if (before === undefined) delete process.env.TASTE_LAB_DIR;
-      else process.env.TASTE_LAB_DIR = before;
     }
   }, 30_000);
+
+  it.skipIf(process.getuid?.() === 0)(
+    "stays up when it cannot write its temp sources file",
+    async () => {
+      const readOnly = join(repo, "read-only");
+      mkdirSync(readOnly, { mode: 0o555 });
+      process.env.TMPDIR = readOnly;
+      const { server, css } = await start();
+      restoreEnv();
+      try {
+        expect(await css()).toContain("11.5px");
+        const seen = new Promise((done) => server.watcher.once("add", done));
+        addRound();
+        await seen;
+        expect(await css()).toContain("11.5px");
+      } finally {
+        await server.close();
+      }
+    },
+    30_000,
+  );
 });
